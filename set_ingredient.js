@@ -1,33 +1,25 @@
 // ==================== 配置区 ====================
-// 停止键位
-const STOP_KEY = "h";
-const CLEAR_CACHE_KEY = "l";
+const STOP_KEY = "h";         // 停止并保留进度
+const CLEAR_CACHE_KEY = "l";  // 停止并删除进度，下次启动重新扫描
+// 相对于游戏工作目录；不同服务器/维度/酿酒场请使用不同文件名。
+const CACHE_FILE = "config/jsmacros/wine-barrels.json";
 
-// 玩家背包槽位配置
-const IRON_BUCKET_SLOTS = [9, 10];   // 铁桶
+// 以下槽位使用玩家 Inventory 窗口编号：快捷栏第 1 格是 36，不是 0。
+const EMPTY_BUCKET_SLOT = 36;
+const START_BUCKET_COUNT = 16; // 空桶预留格容量
+const MIN_TOTAL_BUCKETS = 10; // 启动时空桶 + 水桶最少总数
+const WATER_FILL_TIMEOUT_TICKS = 40;
+const WATER_CLICK_INTERVAL_TICKS = 10; // 每次打水后等待约 0.5 秒，再检查背包
+const PLAYER_STORAGE_SLOTS = Array.from({length: 36}, (_, i) => i + 9);
 
 const ZONE_SLOTS = {
-    1: [11, 12, 13, 14, 15, 16, 17, 18],// 水桶
-    2: [19, 20, 21, 22, 23, 24, 25, 26],// 主料
-    3: [27, 28, 29], //辅料1
-    4: [30, 31, 32], //辅料2
-    5: [33, 34, 35]  //辅料3
+    1: [9, 10, 11, 12, 13, 14, 15, 16, 17], // 水桶：9 格
+    2: [18, 19, 20, 21, 22, 23, 24, 25, 26], // 主料：9 格
+    3: [27, 28, 29],
+    4: [30, 31, 32],
+    5: [33, 34, 35]
 };
 
-//补货、放空桶对应容器位置坐标设置 注意!其需为27格容器!
-const RESTOCK_CHESTS = {
-    1: { x: 79417, y: 70, z: -38391 }, // 水桶
-    2: { x: 79415, y: 71, z: -38389 }, // 主料
-    3: { x: 79415, y: 70, z: -38394 }, // 辅料1
-    4: { x: 79415, y: 70, z: -38395 }, // 辅料2
-    5: { x: 79415, y: 70, z: -38396 }  // 辅料3
-};
-const IRON_BUCKET_CHEST = { x: 79414, y: 72, z: -38392 };
-
-// 木桶扫描范围（区块）
-const SCAN_RANGE = 3;
-
-// 酿酒页面索引
 const ZONE_TARGET_SLOTS = {
     1: 19,
     2: 21,
@@ -37,13 +29,18 @@ const ZONE_TARGET_SLOTS = {
 };
 const FINAL_CLICK_SLOT = 49;
 
-const PATH_TIMEOUT_TICKS = 600;  // 寻路最长等待时间（约30秒）
+// ==================== 坐标集中配置（null 必须替换为整数） ====================
+const IRON_BUCKET_CHEST = { x: 0, y: 0, z: 0 }; // 27 格空桶箱
+const WATER_POSITION = { x: 0, y: 0, z: 0 }; // 玩家脚下站位，向下可取无限水
+const RESTOCK_CHESTS = {
+    2: { x: 0, y: 0, z: 0 }, // 主料，27 格
+    3: { x: 0, y: 0, z: 0 }, // 辅料 1，27 格
+    4: { x: 0, y: 0, z: 0 }, // 辅料 2，27 格
+    5: { x: 0, y: 0, z: -0 }  // 辅料 3，27 格
+};
 
-// ---- 木桶任务缓存文件 ----
-const BARREL_CACHE_FILE = "config/barrel_task_cache.json";
-const BARREL_STATE_PENDING = "pending";
-const BARREL_STATE_COMPLETED = "completed";
-const BARREL_STATE_DONE = "done";
+const SCAN_RANGE = 2;
+const PATH_TIMEOUT_TICKS = 600;  // 寻路最长等待时间（约30秒）
 
 // ---- 容器尺寸常量 ----
 // 补货容器 / 铁桶容器：27 格小箱子，总槽位 = 27 + 36 = 63
@@ -61,71 +58,42 @@ const PLAYER_INVENTORY_SIZE = 46;
 const EXPECTED_TOTAL_SLOTS = BARREL_TOTAL_SLOTS;   // 90
 
 // ==================== Java 类型导入 ====================
-const BaritoneAPI = Java.type("baritone.api.BaritoneAPI");
-const GoalBlock = Java.type("baritone.api.pathing.goals.GoalBlock");
-const GoalNear = Java.type("baritone.api.pathing.goals.GoalNear");
-const GoalGetToBlock = Java.type("baritone.api.pathing.goals.GoalGetToBlock");
+const BaritoneAPI  = Java.type("baritone.api.BaritoneAPI");
+const GoalBlock    = Java.type("baritone.api.pathing.goals.GoalBlock");
+const GoalNear     = Java.type("baritone.api.pathing.goals.GoalNear");
+const GoalGetToBlock  = Java.type("baritone.api.pathing.goals.GoalGetToBlock");
 const BlockPos = Java.type("net.minecraft.core.BlockPos");
-
-const Files = Java.type("java.nio.file.Files");
-const Paths = Java.type("java.nio.file.Paths");
-const StandardCharsets = Java.type("java.nio.charset.StandardCharsets");
-const JavaString = Java.type("java.lang.String");
 
 // ==================== Baritone 设置 ====================
 function configureBaritone() {
     try {
         const settings = BaritoneAPI.getSettings();
+        // 关闭破坏方块
         settings.allowBreak.value = false;
+        // 关闭放置方块
         settings.allowPlace.value = false;
+        //Chat.log("§a已设置 Baritone：禁止破坏/放置方块。");
     } catch (e) {
         Chat.log("§c设置 Baritone 参数时出错: " + e);
     }
 }
 
-// ==================== 强制退出/清缓存 ====================
+// ==================== 强制退出 ====================
 let stopRequested = false;
-// 清除缓存确认状态
-let clearCacheConfirmTime = 0;                 // 0 表示未确认
-const CLEAR_CACHE_CONFIRM_WINDOW = 10000;      // 10 秒
+let clearCacheRequested = false;
 
-const KeyBind = Java.type("net.minecraft.client.KeyMapping");
-
-// ---- 键位解析 ----
-function resolveKey(raw) {
-    if (!raw) return "key.keyboard.h";
-    const s = String(raw).trim().toLowerCase();
-    if (s.startsWith("key.")) return s;
-    if (s.length === 1) return "key.keyboard." + s;
-
-    const specialMap = {
-        "esc": "key.keyboard.escape",
-        "escape": "key.keyboard.escape",
-        "space": "key.keyboard.space",
-        "enter": "key.keyboard.enter",
-        "tab": "key.keyboard.tab",
-        "shift": "key.keyboard.left.shift",
-        "ctrl": "key.keyboard.left.control",
-        "alt": "key.keyboard.left.alt",
-        "delete": "key.keyboard.delete",
-        "backspace": "key.keyboard.backspace",
-        "up": "key.keyboard.up",
-        "down": "key.keyboard.down",
-        "left": "key.keyboard.left",
-        "right": "key.keyboard.right",
-        "end": "key.keyboard.end",
-        "home": "key.keyboard.home",
-        "insert": "key.keyboard.insert",
-        "pageup": "key.keyboard.page.up",
-        "pagedown": "key.keyboard.page.down"
-    };
-
-    if (specialMap[s]) return specialMap[s];
-    return "key.keyboard." + s;
-}
-
-const STOP_KEY_RESOLVED = resolveKey(STOP_KEY);
-const CLEAR_CACHE_KEY_RESOLVED = resolveKey(CLEAR_CACHE_KEY);
+const MinecraftKeyMapping = Java.type("net.minecraft.client.KeyMapping");
+var keyEvent = JsMacros.on("Key", JavaWrapper.methodToJava((e) => {
+    if (e.key == "key.keyboard." + STOP_KEY && e.action == 1) {
+        stopRequested = true;
+        Chat.log("§c收到强制退出信号，正在停止...");
+    }
+    if (e.key == "key.keyboard." + CLEAR_CACHE_KEY && e.action == 1) {
+        clearCacheRequested = true;
+        stopRequested = true;
+        Chat.log("§e正在停止并清除缓存，下次启动重新扫描。");
+    }
+}));
 
 function abortIfStopped() {
     if (stopRequested) {
@@ -134,48 +102,26 @@ function abortIfStopped() {
     }
 }
 
-var keyEvent = JsMacros.on("Key", JavaWrapper.methodToJava((e) => {
-    if (e.action != 1) return;                 // 只处理按下
-
-    // ---- 强制退出 ----
-    if (e.key == STOP_KEY_RESOLVED) {
-        stopRequested = true;
-        Chat.log("§c收到强制退出信号，正在停止...");
-        return;
-    }
-
-    // ---- 清除木桶缓存（二次确认） ----
-    if (e.key == CLEAR_CACHE_KEY_RESOLVED) {
-        const now = Date.now();
-
-        if (clearCacheConfirmTime > 0 && now - clearCacheConfirmTime <= CLEAR_CACHE_CONFIRM_WINDOW) {
-            // 10 秒内第二次按下：确认删除
-            clearCacheConfirmTime = 0;
-            Chat.log("§c确认删除木桶缓存文件...");
-            deleteBarrelCache();
-        } else {
-            // 第一次按下：记录时间并提示
-            clearCacheConfirmTime = now;
-            Chat.log("§e再次按下 " + CLEAR_CACHE_KEY + " 键将在 10 秒内删除木桶缓存文件。");
-        }
-    }
-}));
-
 // ==================== 槽位转换工具 ====================
+// 通用转换：根据容器大小计算窗口槽位
 function playerSlotToWindowSlotWithSize(playerSlot, containerSize) {
+    // 玩家背包主区：槽位 9-35 -> 容器之后
     if (playerSlot >= 9 && playerSlot <= 35) {
         return playerSlot - 9 + containerSize;
     }
+    // 玩家快捷栏：槽位 36-44 -> 主背包之后
     if (playerSlot >= 36 && playerSlot <= 44) {
         return playerSlot - 36 + containerSize + 27;
     }
     return playerSlot;
 }
 
+// 27 格容器（补货容器 / 铁桶容器）
 function playerSlotsToWindowSlots_27(playerSlots) {
     return playerSlots.map(s => playerSlotToWindowSlotWithSize(s, RESTOCK_CONTAINER_SIZE));
 }
 
+// 54 格容器（工作木桶）
 function playerSlotsToWindowSlots_54(playerSlots) {
     return playerSlots.map(s => playerSlotToWindowSlotWithSize(s, BARREL_CONTAINER_SIZE));
 }
@@ -183,167 +129,9 @@ function playerSlotsToWindowSlots_54(playerSlots) {
 // ==================== 状态记录 ====================
 let savedLocation = null;
 let allBarrels = [];
-let barrelTasks = [];
 let pendingBarrels = [];
 let completedBarrels = [];
 let doneBarrels = [];
-let shutdownEvent = null;
-let disconnectEvent = null;
-
-// ==================== 文件缓存 ====================
-function fileExists(path) {
-    return Files.exists(Paths.get(path));
-}
-
-function writeStringToFile(path, text) {
-    const p = Paths.get(path);
-    const parent = p.getParent();
-    if (parent) Files.createDirectories(parent);
-
-    const writer = Files.newBufferedWriter(p, StandardCharsets.UTF_8);
-    try {
-        writer.write(text);   // text 已经通过 JSON.stringify 得到，直接写
-    } finally {
-        writer.close();
-    }
-}
-
-function readStringFromFile(path) {
-    // 一次性读出全部字节
-    const bytes = Files.readAllBytes(Paths.get(path));
-    // 用 Java 的 String 构造器解码，避免 JS 侧累加
-    const javaStr = new JavaString(bytes, StandardCharsets.UTF_8);
-    // 转回 JS 字符串（这一步不会截断）
-    return String(javaStr);
-}
-
-function loadBarrelTasksFromFile() {
-    if (!fileExists(BARREL_CACHE_FILE)) return null;
-
-    try {
-        const text = readStringFromFile(BARREL_CACHE_FILE).trim();
-
-        if (!text) {
-            Chat.log("§e木桶缓存为空，删除后重新扫描。");
-            deleteFileIfExists(BARREL_CACHE_FILE);
-            return null;
-        }
-
-        const data = JSON.parse(text);
-
-        if (!data || !Array.isArray(data.barrels)) {
-            Chat.log("§e木桶缓存结构异常，删除后重新扫描。");
-            deleteFileIfExists(BARREL_CACHE_FILE);
-            return null;
-        }
-
-        const tasks = data.barrels
-            .map((b, i) => ({
-                index: typeof b.index === "number" ? b.index : i,
-                x: b.x, y: b.y, z: b.z,
-                state: b.state || BARREL_STATE_PENDING
-            }))
-            .filter(b =>
-                Number.isFinite(b.x) &&
-                Number.isFinite(b.y) &&
-                Number.isFinite(b.z)
-            );
-
-        return tasks.length > 0 ? tasks : null;
-    } catch (e) {
-        Chat.log("§c木桶缓存损坏，删除后重新扫描: " + e);
-        deleteFileIfExists(BARREL_CACHE_FILE);
-        return null;
-    }
-}
-
-function deleteFileIfExists(path) {
-    try {
-        return Files.deleteIfExists(Paths.get(path));
-    } catch (e) {
-        return false;
-    }
-}
-
-function saveBarrelTasks() {
-    try {
-        if (!barrelTasks || barrelTasks.length === 0) return;
-
-        const data = {
-            version: 1,
-            savedAt: Date.now(),
-            scanRange: SCAN_RANGE,
-            barrels: barrelTasks
-        };
-
-        writeStringToFile(BARREL_CACHE_FILE, JSON.stringify(data, null, 2));
-    } catch (e) {
-        Chat.log("§c保存木桶缓存失败: " + e);
-    }
-}
-
-function loadBarrelTasksFromFile() {
-    if (!fileExists(BARREL_CACHE_FILE)) return null;
-
-    try {
-        const text = readStringFromFile(BARREL_CACHE_FILE);
-        const data = JSON.parse(text);
-
-        if (!data || !Array.isArray(data.barrels)) return null;
-
-        const tasks = data.barrels
-            .map((b, i) => ({
-                index: typeof b.index === "number" ? b.index : i,
-                x: b.x,
-                y: b.y,
-                z: b.z,
-                state: b.state || BARREL_STATE_PENDING
-            }))
-            .filter(b =>
-                Number.isFinite(b.x) &&
-                Number.isFinite(b.y) &&
-                Number.isFinite(b.z)
-            );
-
-        return tasks.length > 0 ? tasks : null;
-    } catch (e) {
-        Chat.log("§c读取木桶缓存失败: " + e);
-        return null;
-    }
-}
-
-function deleteBarrelCache() {
-    try {
-        if (deleteFileIfExists(BARREL_CACHE_FILE)) {
-            Chat.log("§a已删除木桶缓存文件。");
-        }
-    } catch (e) {
-        Chat.log("§c删除木桶缓存失败: " + e);
-    }
-}
-
-function createBarrelTasksFromScan(barrels) {
-    return barrels.map((pos, i) => ({
-        index: i,
-        x: pos.getX(),
-        y: pos.getY(),
-        z: pos.getZ(),
-        state: BARREL_STATE_PENDING
-    }));
-}
-
-// 意外退出 / 断开连接前尽量保存
-try {
-    shutdownEvent = JsMacros.on("ClientShutdown", JavaWrapper.methodToJava(() => {
-        if (barrelTasks && barrelTasks.length > 0) saveBarrelTasks();
-    }));
-} catch (e) {}
-
-try {
-    disconnectEvent = JsMacros.on("Disconnect", JavaWrapper.methodToJava(() => {
-        if (barrelTasks && barrelTasks.length > 0) saveBarrelTasks();
-    }));
-} catch (e) {}
 
 // ==================== Baritone 寻路封装 ====================
 function getBaritone() {
@@ -360,14 +148,15 @@ function goToBlock(x, y, z, timeoutTicks) {
 
     baritone.getCustomGoalProcess().setGoalAndPath(new GoalBlock(x, y, z));
 
-    for (let i = 0; i < timeoutTicks; i++) {
+    for (let i = 0; i < timeoutTicks; i += 5) {
         if (stopRequested) {
             getBaritone().getPathingBehavior().cancelEverything();
             return false;
         }
-        Client.waitTick(5);
+        Client.waitTick(Math.min(5, timeoutTicks - i));
         if (!baritone.getCustomGoalProcess().isActive()) {
-            return true;
+            const p = Player.getPlayer().getPos();
+            return Math.floor(p.x) === x && Math.floor(p.y) === y && Math.floor(p.z) === z;
         }
     }
 
@@ -382,14 +171,16 @@ function goToNear(x, y, z, range, timeoutTicks) {
 
     baritone.getCustomGoalProcess().setGoalAndPath(new GoalNear(new BlockPos(x, y, z), range));
 
-    for (let i = 0; i < timeoutTicks; i++) {
+    for (let i = 0; i < timeoutTicks; i += 5) {
         if (stopRequested) {
             getBaritone().getPathingBehavior().cancelEverything();
             return false;
         }
-        Client.waitTick(5);
+        Client.waitTick(Math.min(5, timeoutTicks - i));
         if (!baritone.getCustomGoalProcess().isActive()) {
-            return true;
+            const p = Player.getPlayer().getPos();
+            const dx = Math.floor(p.x) - x, dy = Math.floor(p.y) - y, dz = Math.floor(p.z) - z;
+            return dx * dx + dy * dy + dz * dz <= range * range;
         }
     }
 
@@ -419,6 +210,7 @@ function scanBarrels(range) {
 }
 
 // ==================== 工具函数 ====================
+// 安全取值：越界返回 null
 function safeGetSlot(inv, slot) {
     if (!inv || slot < 0 || slot >= inv.getTotalSlots()) return null;
     return inv.getSlot(slot);
@@ -465,11 +257,14 @@ function countEmptySlots(inv, slotList) {
     return count;
 }
 
+// 判断当前打开的 Inventory 是否未达到期望总槽位（容器未完全打开）
 function isPlayerInventoryOnly(inv, expectedTotalSlots) {
     if (!inv) return true;
-    return inv.getTotalSlots() === 46;
+    return inv.getTotalSlots() === 46
 }
 
+// 交互后轮询等待容器真正打开
+// 返回：打开成功返回 Inventory；超时返回 null
 function waitForContainerOpen(expectedTotalSlots, timeoutTicks) {
     timeoutTicks = timeoutTicks || 20;
     for (let i = 0; i < timeoutTicks; i++) {
@@ -527,120 +322,95 @@ function isSameBlockPos(pos, x, y, z) {
     return pos.getX() === x && pos.getY() === y && pos.getZ() === z;
 }
 
-function randomMove() {
+// 同一次运行内复用成功站位；候选按距离排序，避免随机移动原地踏步。
+const interactionPositions = {};
+function aimAtBlock(x, y, z) {
     const player = Player.getPlayer();
-    const pos = player.getPos();
-    const dx = (Math.random() - 0.5) * 4;
-    const dz = (Math.random() - 0.5) * 4;
-    const targetX = Math.floor(pos.x + dx);
-    const targetZ = Math.floor(pos.z + dz);
-    const targetY = Math.floor(pos.y);
-
-    goToNear(targetX, targetY, targetZ, 1, 60);
-}
-
-// ==================== 打开容器 ====================
-// 只负责：寻路到目标附近 + 对准，直到射线命中目标方块
-// 射线未命中时：随机走 + 重新寻路
-// 返回值：true = 射线已确认目标；false = 被强制停止
-// 只负责：寻路到目标附近 + 对准，直到射线命中目标方块
-// 策略：
-//   - 常规：goToNear(target, 3) 靠近目标
-//   - 每次未命中：randomMove + 立即 lookAt + rayTrace
-//   - 每 15 次随机移动后：goToNear(target, 1) 强制拉近一次，避免越走越远
-// 返回值：true = 射线已确认目标；false = 被强制停止
-function ensureRayOnTarget(blockX, blockY, blockZ, maxRayAttempts) {
-    maxRayAttempts = maxRayAttempts || 0; // 0 = 无限
-    let attempts = 0;
-    let randomMoveCount = 0;              // 随机移动计数器
-    const CLOSE_EVERY = 15;               // 每 15 次随机移动强制拉近一次
-
-    while (!stopRequested) {
-        attempts++;
-        if (maxRayAttempts > 0 && attempts > maxRayAttempts) {
-            return false;
-        }
-
-        // 寻路到目标附近（初次 / 拉近后回到这里）
-        if (!goToNear(blockX, blockY, blockZ, 3)) {
-            if (stopRequested) return false;
-            randomMove();
-            randomMoveCount++;
-            if (randomMoveCount >= CLOSE_EVERY) {
-                randomMoveCount = 0;
-                goToNear(blockX, blockY, blockZ, 1);
-            }
-            continue;
-        }
-        Client.waitTick(3);
-
-        // 对准目标
-        const player = Player.getPlayer();
-        player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
-        Client.waitTick(3);
-
-        // 射线检测
-        const looked = getLookedAtBlock(6);
-        if (isSameBlockPos(looked, blockX, blockY, blockZ)) {
-            return true;
-        }
-
-        // 未命中：随机走
-        if (stopRequested) return false;
-        randomMove();
-        randomMoveCount++;
-        Client.waitTick(3);
-
-        // 随机移动后立即对准并再次射线检测，命中直接返回
-        player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
-        Client.waitTick(2);
-
-        const lookedAfterMove = getLookedAtBlock(6);
-        if (isSameBlockPos(lookedAfterMove, blockX, blockY, blockZ)) {
-            return true;
-        }
-
-        // 每 15 次随机移动，强制拉近一次
-        if (randomMoveCount >= CLOSE_EVERY) {
-            randomMoveCount = 0;
-            if (stopRequested) return false;
-
-            //Chat.log(`§7已随机移动 ${CLOSE_EVERY} 次未命中，强制拉近目标 (${blockX}, ${blockY}, ${blockZ})`);
-            goToNear(blockX, blockY, blockZ, 1);
-            Client.waitTick(3);
-
-            // 拉近后立即再次射线检测，命中直接返回
-            player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
-            Client.waitTick(2);
-
-            const lookedAfterClose = getLookedAtBlock(6);
-            if (isSameBlockPos(lookedAfterClose, blockX, blockY, blockZ)) {
-                return true;
-            }
-        }
+    const points = [[0.5, 0.5, 0.5], [0.5, 0.85, 0.5]];
+    for (let h of [0.8, 0.5, 0.2]) {
+        points.push([0.15, h, 0.5], [0.85, h, 0.5],
+                    [0.5, h, 0.15], [0.5, h, 0.85]);
     }
-
+    points.push([0.2, 0.98, 0.2], [0.8, 0.98, 0.2],
+                [0.2, 0.98, 0.8], [0.8, 0.98, 0.8]);
+    for (let point of points) {
+        abortIfStopped();
+        player.lookAt(x + point[0], y + point[1], z + point[2]);
+        Client.waitTick(1);
+        if (isSameBlockPos(getLookedAtBlock(6), x, y, z)) return true;
+    }
     return false;
 }
 
-// 返回值：
-//   Inventory -> 成功打开目标容器
-//   null      -> 暂时失败
-//   "DONE"    -> 交互无反应，仅打开玩家栏（仅 allowDoneDetection=true 时）
+function interactionCandidates(x, y, z) {
+    const p = Player.getPlayer().getPos();
+    const result = [];
+    // 先尝试玩家所在高度，再尝试木桶底部高度；到达后才确认视线。
+    const heights = [Math.floor(p.y)];
+    if (heights[0] !== y) heights.push(y);
+    for (let h of heights) {
+        for (let offset of [[1,0],[-1,0],[0,1],[0,-1],
+                            [1,1],[1,-1],[-1,1],[-1,-1],
+                            [2,0],[-2,0],[0,2],[0,-2]]) {
+            result.push({x:x + offset[0], y:h, z:z + offset[1]});
+        }
+    }
+    result.sort((a,b) =>
+        ((a.x-p.x)**2 + (a.y-p.y)**2 + (a.z-p.z)**2) -
+        ((b.x-p.x)**2 + (b.y-p.y)**2 + (b.z-p.z)**2));
+    const cached = interactionPositions[x + "," + y + "," + z];
+    if (cached) result.unshift(cached);
+    return result.filter((v,i,arr) => arr.findIndex(q =>
+        q.x === v.x && q.y === v.y && q.z === v.z) === i);
+}
+
+// ==================== 打开容器（三态返回） ====================
+// 返回值语义：
+//   Inventory  -> 成功打开目标容器
+//   null       -> 暂时失败
+//   "DONE"     -> 交互无反应，仅打开玩家栏（仅 allowDoneDetection=true 时）
+// expectedTotalSlots: 期望的容器总槽位数（补货/铁桶 63，木桶 90）
 function openBlockInventory(blockX, blockY, blockZ, maxRetries, allowDoneDetection, expectedTotalSlots) {
     maxRetries = maxRetries || 5;
     allowDoneDetection = allowDoneDetection === true;
     expectedTotalSlots = expectedTotalSlots || BARREL_TOTAL_SLOTS;
     let playerInventoryOnlyCount = 0;
+    const candidates = interactionCandidates(blockX, blockY, blockZ);
+    let candidateIndex = 0;
+    function reposition() {
+        while (candidateIndex < candidates.length) {
+            abortIfStopped();
+            const target = candidates[candidateIndex++];
+            const p = Player.getPlayer().getPos();
+            if (Math.floor(p.x) === target.x && Math.floor(p.y) === target.y &&
+                Math.floor(p.z) === target.z) continue;
+            if (goToBlock(target.x, target.y, target.z, 60)) return true;
+        }
+        return false;
+    }
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
         if (stopRequested) return null;
 
-        if (!ensureRayOnTarget(blockX, blockY, blockZ, 0)) {
-            return null; // 确认射线
+        const player = Player.getPlayer();
+
+        if (attempt === 1 && !goToNear(blockX, blockY, blockZ, 2)) {
+            if (stopRequested) return null;
+            reposition();
+            continue;
+        }
+        Client.waitTick(3);
+
+        aimAtBlock(blockX, blockY, blockZ);
+
+        const looked = getLookedAtBlock(6);
+        if (!isSameBlockPos(looked, blockX, blockY, blockZ)) {
+            if (stopRequested) return null;
+            reposition();
+            player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
+            continue;
         }
 
-        const player = Player.getPlayer();
         player.interact();
         const inv = waitForContainerOpen(expectedTotalSlots, 20);
 
@@ -651,17 +421,16 @@ function openBlockInventory(blockX, blockY, blockZ, maxRetries, allowDoneDetecti
             if (!isSameBlockPos(lookedNow, blockX, blockY, blockZ)) {
                 if (inv) inv.close();
                 Client.waitTick(2);
-                randomMove();
+                reposition();
                 player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
                 continue;
             }
 
-            // 射线检测目标正确：不再随机走，只重新对准并重试
             if (!allowDoneDetection) {
                 if (inv) inv.close();
                 Client.waitTick(2);
+                reposition();
                 player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
-                Client.waitTick(3);
                 continue;
             }
 
@@ -674,8 +443,8 @@ function openBlockInventory(blockX, blockY, blockZ, maxRetries, allowDoneDetecti
                 return "DONE";
             }
 
+            reposition();
             player.lookAt(blockX + 0.5, blockY + 0.5, blockZ + 0.5);
-            Client.waitTick(3);
             continue;
         }
 
@@ -684,117 +453,181 @@ function openBlockInventory(blockX, blockY, blockZ, maxRetries, allowDoneDetecti
             if (stopRequested) return null;
             inv.close();
             Client.waitTick(2);
-            randomMove();
+            reposition();
             continue;
         }
 
+        const p = Player.getPlayer().getPos();
+        interactionPositions[blockX + "," + blockY + "," + blockZ] =
+            {x:Math.floor(p.x), y:Math.floor(p.y), z:Math.floor(p.z)};
         return inv;
     }
 
     return null;
 }
 
-// 补货专用：未打开就随机走 + 重新寻路，直到打开或强制退出
-function openBlockInventoryForRestock(blockX, blockY, blockZ, expectedTotalSlots) {
-    expectedTotalSlots = expectedTotalSlots || RESTOCK_TOTAL_SLOTS;
-    let attempts = 0;
-
-    while (!stopRequested) {
-        attempts++;
-
-        const inv = openBlockInventory(blockX, blockY, blockZ, 1, false, expectedTotalSlots);
-        if (inv && inv !== "DONE") {
-            return inv;
-        }
-
-        abortIfStopped();
-        Chat.log(`§e补货容器未打开，随机移动后重新寻路重试（第 ${attempts} 次）...`);
-        randomMove();
-        Client.waitTick(3);
+// ==================== 补货逻辑 ====================
+function validateWaterConfig() {
+    for (const pos of [IRON_BUCKET_CHEST, WATER_POSITION,
+                      RESTOCK_CHESTS[2], RESTOCK_CHESTS[3],
+                      RESTOCK_CHESTS[4], RESTOCK_CHESTS[5]]) {
+        if (![pos.x, pos.y, pos.z].every(Number.isInteger))
+            throw new Error("请先填写配置区所有箱子和打水站位坐标。");
     }
-
-    return null;
+    if (ZONE_SLOTS[1].length >= START_BUCKET_COUNT ||
+        ZONE_SLOTS[1].includes(EMPTY_BUCKET_SLOT))
+        throw new Error("水桶槽位须少于 16 格，且不能占用快捷栏第 1 格。");
 }
 
-// ==================== 补货逻辑 ====================
-function putIronBucketsIntoChest() {
+function itemIs(inv, slot, id) {
+    const item = safeGetSlot(inv, slot);
+    return item && !item.isEmpty() && item.getItemId() === id;
+}
+
+function countPlayerBuckets(inv, containerSize, waterOnly) {
+    let count = 0;
+    for (const slot of PLAYER_STORAGE_SLOTS) {
+        const ws = containerSize ? playerSlotToWindowSlotWithSize(slot, containerSize) : slot;
+        if (itemIs(inv, ws, "minecraft:water_bucket") ||
+            (!waterOnly && itemIs(inv, ws, "minecraft:bucket")))
+            count += Number(inv.getSlot(ws).getCount());
+    }
+    return count;
+}
+
+function waterSlotsFull(inv, containerSize) {
+    return ZONE_SLOTS[1].every(slot => itemIs(inv,
+        containerSize ? playerSlotToWindowSlotWithSize(slot, containerSize) : slot,
+        "minecraft:water_bucket"));
+}
+
+// 每次只移动一个物品，剩余放回来源；不使用快速移动，避免占用其他原料区。
+function moveOne(inv, source, target) {
     abortIfStopped();
+    inv.click(source, 0);
+    Client.waitTick(3);
+    inv.click(target, 1);
+    Client.waitTick(3);
+    inv.click(source, 0);
+    Client.waitTick(3);
+}
 
-    const cx = IRON_BUCKET_CHEST.x;
-    const cy = IRON_BUCKET_CHEST.y;
-    const cz = IRON_BUCKET_CHEST.z;
-
-    const invCheck = Player.openInventory();
-    const playerWindowSlots = playerSlotsToWindowSlots_27(IRON_BUCKET_SLOTS);
-    let hasBucket = false;
-
-    for (let ws of playerWindowSlots) {
-        const item = safeGetSlot(invCheck, ws);
-        if (item && !item.isEmpty()) {
-            hasBucket = true;
-            break;
+function organizeBuckets(inv, containerSize) {
+    const mapped = slots => slots.map(slot => containerSize ?
+        playerSlotToWindowSlotWithSize(slot, containerSize) : slot);
+    const waterSlots = mapped(ZONE_SLOTS[1]);
+    const storageSlots = mapped(PLAYER_STORAGE_SLOTS);
+    const emptySlot = mapped([EMPTY_BUCKET_SLOT])[0];
+    // 先把散落的水桶放回第 1 区，允许空桶暂时占用水桶槽位。
+    for (const target of waterSlots) {
+        if (itemIs(inv, target, "minecraft:water_bucket")) continue;
+        const source = storageSlots.find(slot =>
+            !waterSlots.includes(slot) && itemIs(inv, slot, "minecraft:water_bucket"));
+        if (source === undefined) continue;
+        const dst = safeGetSlot(inv, target);
+        if (dst && !dst.isEmpty() && !itemIs(inv, target, "minecraft:bucket"))
+            throw new Error("水桶预留槽 " + target + " 被其他物品占用。");
+        const hadDestinationItem = dst && !dst.isEmpty();
+        inv.click(source, 0); Client.waitTick(3);
+        inv.click(target, 0); Client.waitTick(3);
+        if (hadDestinationItem) { inv.click(source, 0); Client.waitTick(3); }
+    }
+    const reserved = safeGetSlot(inv, emptySlot);
+    if (reserved && !reserved.isEmpty() &&
+        !itemIs(inv, emptySlot, "minecraft:bucket"))
+        throw new Error("请清空快捷栏第 1 格，预留给空铁桶。");
+    for (const source of storageSlots) {
+        if (source === emptySlot) continue;
+        for (let n = 0; n < 16 && itemIs(inv, source, "minecraft:bucket"); n++) {
+            const dst = safeGetSlot(inv, emptySlot);
+            if (dst && !dst.isEmpty() && dst.getCount() >= START_BUCKET_COUNT) break;
+            moveOne(inv, source, emptySlot);
         }
     }
+}
 
-    invCheck.close();
-    Client.waitTick(2);
-    
-    /*
-    if (!hasBucket) {
-        return true;
-    }*/
-
-    if (!moveToBlock(cx, cy, cz)) {
-        abortIfStopped();
-        Chat.log(`§c无法到达铁桶容器 (${cx}, ${cy}, ${cz})`);
-        return false;
-    }
-    Client.waitTick(3);
-
-    const inv = openBlockInventoryForRestock(cx, cy, cz, RESTOCK_TOTAL_SLOTS);
-    if (!inv) {
-        abortIfStopped();
-        Chat.log(`§c无法打开铁桶容器 (${cx}, ${cy}, ${cz})`);
-        return false;
-    }
-
-    let movedAny = false;
-
-    for (let windowSlot of playerWindowSlots) {
-        abortIfStopped();
-
-        const item = safeGetSlot(inv, windowSlot);
-        if (!item || item.isEmpty()) continue;
-
-        let targetSlot = -1;
-        for (let c = 0; c < RESTOCK_CONTAINER_SIZE; c++) {
-            const cItem = safeGetSlot(inv, c);
-            if (!cItem || cItem.isEmpty()) {
-                targetSlot = c;
-                break;
+// 启动合计不足 10 个时才取空桶，补到 10 个；10～16 个直接继续，更多也不丢弃。
+function prepareStartingBuckets() {
+    let inv = Player.openInventory();
+    try {
+        organizeBuckets(inv);
+        if (countPlayerBuckets(inv, 0, false) >= MIN_TOTAL_BUCKETS) return true;
+    } finally { inv.close(); }
+    const pos = IRON_BUCKET_CHEST;
+    inv = openBlockInventory(pos.x, pos.y, pos.z, 5, false, RESTOCK_TOTAL_SLOTS);
+    if (!inv) return false;
+    try {
+        const target = playerSlotToWindowSlotWithSize(EMPTY_BUCKET_SLOT, 27);
+        for (let source = 0; source < 27; source++) {
+            for (let n = 0; n < 16 && itemIs(inv, source, "minecraft:bucket"); n++) {
+                if (countPlayerBuckets(inv, 27, false) >= MIN_TOTAL_BUCKETS) return true;
+                moveOne(inv, source, target);
             }
         }
+        return countPlayerBuckets(inv, 27, false) >= MIN_TOTAL_BUCKETS;
+    } finally { inv.close(); }
+}
 
-        if (targetSlot === -1) {
-            Chat.log("§e铁桶容器已满，停止放入。");
-            break;
+function refillWater() {
+    let inv = Player.openInventory();
+    try {
+        organizeBuckets(inv);
+        if (countPlayerBuckets(inv, 0, true) > 0) return true;
+    } finally { inv.close(); }
+    const pos = WATER_POSITION;
+    if (!goToBlock(pos.x, pos.y, pos.z)) return false;
+    stopBaritone();
+    for (let attempt = 0; attempt < ZONE_SLOTS[1].length + 2; attempt++) {
+        abortIfStopped();
+        inv = Player.openInventory();
+        let before;
+        try {
+            organizeBuckets(inv);
+            if (waterSlotsFull(inv, 0)) return true;
+            // 仅防止手持其他物品误操作，不以空桶数量变化判定打水成功。
+            if (!itemIs(inv, EMPTY_BUCKET_SLOT, "minecraft:bucket")) return false;
+            const target = ZONE_SLOTS[1].find(slot => !itemIs(inv, slot, "minecraft:water_bucket"));
+            const item = safeGetSlot(inv, target);
+            if (item && !item.isEmpty()) throw new Error("水桶预留槽 " + target + " 未清空。");
+            before = PLAYER_STORAGE_SLOTS.filter(slot => itemIs(inv, slot, "minecraft:water_bucket")).length;
+        } finally { inv.close(); }
+        KeyBind.keyBind("key.hotbar.1", true);
+        Client.waitTick(1);
+        KeyBind.keyBind("key.hotbar.1", false);
+        const player = Player.getPlayer();
+        const here = player.getPos();
+        player.lookAt(here.x, here.y - 2, here.z);
+        Client.waitTick(2);
+        player.interact();
+        Client.waitTick(WATER_CLICK_INTERVAL_TICKS);
+        let received = false;
+        for (let tick = 0; tick < WATER_FILL_TIMEOUT_TICKS; tick++) {
+            abortIfStopped();
+            Client.waitTick(1);
+            inv = Player.openInventory();
+            try {
+                const after = PLAYER_STORAGE_SLOTS.filter(slot => itemIs(inv, slot, "minecraft:water_bucket")).length;
+                if (after > before) {
+                    organizeBuckets(inv);
+                    received = true;
+                    break;
+                }
+            } finally { inv.close(); }
         }
-
-        inv.quick(windowSlot);
-        Client.waitTick(3);
-        movedAny = true;
+        if (!received) {
+            Chat.log("§c打水后未检测到新增水桶，请检查站位和下方水源。");
+            return false;
+        }
     }
-
-    inv.close();
-    Client.waitTick(2);
-
-    return true;
+    inv = Player.openInventory();
+    try { organizeBuckets(inv); return waterSlotsFull(inv, 0); }
+    finally { inv.close(); }
 }
 
 // 对指定区补货（27 格小箱子）
-// 注意：此函数只负责补货，不再负责放铁桶
 function restockZone(zoneId) {
     abortIfStopped();
+    if (zoneId === 1) return refillWater();
 
     const chestPos = RESTOCK_CHESTS[zoneId];
     if (!chestPos) {
@@ -804,16 +637,10 @@ function restockZone(zoneId) {
 
     const cx = chestPos.x, cy = chestPos.y, cz = chestPos.z;
 
-    if (!moveToBlock(cx, cy, cz)) {
-        abortIfStopped();
-        Chat.log(`§c无法到达区 ${zoneId} 的补货容器 (${cx}, ${cy}, ${cz})`);
-        return false;
-    }
-    Client.waitTick(3);
 
-    const inv = openBlockInventoryForRestock(cx, cy, cz, RESTOCK_TOTAL_SLOTS);
+    // 补货容器：27 格，期望总槽位 63
+    const inv = openBlockInventory(cx, cy, cz, 5, false, RESTOCK_TOTAL_SLOTS);
     Client.waitTick(3);
-
     if (!inv) {
         abortIfStopped();
         Chat.log(`§c无法打开区 ${zoneId} 的补货容器 (${cx}, ${cy}, ${cz})`);
@@ -858,39 +685,18 @@ function restockZone(zoneId) {
         Chat.log(`§e区 ${zoneId} 未补满，还缺 ${emptyCount} 个槽位。`);
     }
 
-    // 不再在这里放铁桶，改由 restockAllEmptyZones 统一处理
     return full;
 }
 
-// 1、2 区绑定补货；只有本次包含 1、2 区时，补完后统一放一次铁桶
 function restockAllEmptyZones(emptyZones) {
-    // 1、2 区绑定：只要有一个为空，两个都补
-    const zonesToRestock = [...emptyZones];
-    const need12 = emptyZones.includes(1) || emptyZones.includes(2);
-
-    if (need12) {
-        if (!zonesToRestock.includes(1)) zonesToRestock.push(1);
-        if (!zonesToRestock.includes(2)) zonesToRestock.push(2);
-    }
-
-    // 排序，让补货顺序自然一点：1、2、3、4、5
-    zonesToRestock.sort((a, b) => a - b);
-
     let allSuccess = true;
-    for (let zoneId of zonesToRestock) {
+    for (let zoneId of emptyZones) {
         abortIfStopped();
         if (!restockZone(zoneId)) {
             allSuccess = false;
         }
         Client.waitTick(3);
     }
-
-    // 只有这次补货包含 1、2 区时，才放一次铁桶
-    if (need12) {
-        abortIfStopped();
-        putIronBucketsIntoChest();
-    }
-
     return allSuccess;
 }
 
@@ -899,20 +705,15 @@ function restockAllEmptyZones(emptyZones) {
 //   true     -> 正常完成
 //   "DONE"   -> 木桶已完成（交互无反应）
 //   false    -> 暂时失败，可重试
-function processBarrel(task) {
+function processBarrel(barrelPos) {
     abortIfStopped();
 
-    const bx = task.x;
-    const by = task.y;
-    const bz = task.z;
+    const bx = barrelPos.getX();
+    const by = barrelPos.getY();
+    const bz = barrelPos.getZ();
 
-    if (!moveToBlock(bx, by, bz)) {
-        abortIfStopped();
-        Chat.log(`§c无法到达木桶 (${bx}, ${by}, ${bz})`);
-        return false;
-    }
-    Client.waitTick(5);
 
+    // 工作木桶：54 格，允许判定"已完成"
     let inv = openBlockInventory(bx, by, bz, 5, true, BARREL_TOTAL_SLOTS);
 
     if (inv === "DONE") {
@@ -925,10 +726,11 @@ function processBarrel(task) {
         return false;
     }
 
+    organizeBuckets(inv, 54);
     let emptyZones = [];
     for (let zoneId in ZONE_SLOTS) {
         const windowSlots = playerSlotsToWindowSlots_54(ZONE_SLOTS[zoneId]);
-        if (isZoneEmpty(inv, windowSlots)) {
+        if (Number(zoneId) === 1 ? countPlayerBuckets(inv, 54, true) === 0 : isZoneEmpty(inv, windowSlots)) {
             emptyZones.push(parseInt(zoneId));
         }
     }
@@ -943,6 +745,12 @@ function processBarrel(task) {
         restorePlayerState();
         Client.waitTick(3);
 
+        if (!restockOk) {
+            abortIfStopped();
+            Chat.log(`§c补货失败，跳过木桶 (${bx}, ${by}, ${bz})`);
+            return false;
+        }
+
         inv = openBlockInventory(bx, by, bz, 5, true, BARREL_TOTAL_SLOTS);
 
         if (inv === "DONE") {
@@ -955,14 +763,14 @@ function processBarrel(task) {
             return false;
         }
 
+        organizeBuckets(inv, 54);
         let stillEmpty = [];
         for (let zoneId in ZONE_SLOTS) {
             const windowSlots = playerSlotsToWindowSlots_54(ZONE_SLOTS[zoneId]);
-            if (isZoneEmpty(inv, windowSlots)) {
+            if (Number(zoneId) === 1 ? countPlayerBuckets(inv, 54, true) === 0 : isZoneEmpty(inv, windowSlots)) {
                 stillEmpty.push(parseInt(zoneId));
             }
         }
-
         if (stillEmpty.length > 0) {
             inv.close();
             Client.waitTick(2);
@@ -1008,36 +816,101 @@ function processBarrel(task) {
     return true;
 }
 
+// ==================== 持久化进度 ====================
+const CacheFiles = Java.type("java.nio.file.Files");
+const CachePaths = Java.type("java.nio.file.Paths");
+const CacheMove = Java.type("java.nio.file.StandardCopyOption");
+const CacheCharset = Java.type("java.nio.charset.StandardCharsets");
+const cachePath = CachePaths.get(CACHE_FILE).toAbsolutePath();
+let cacheData = null;
+let cacheIndex = {};
+
+function barrelKey(pos) { return pos.getX() + "," + pos.getY() + "," + pos.getZ(); }
+function saveCache() {
+    if (!cacheData || clearCacheRequested) return;
+    cacheData.updatedAt = new Date().toISOString();
+    CacheFiles.createDirectories(cachePath.getParent());
+    const temp = CachePaths.get(cachePath.toString() + ".tmp");
+    CacheFiles.writeString(temp, JSON.stringify(cacheData, null, 2), CacheCharset.UTF_8);
+    try {
+        CacheFiles.move(temp, cachePath, CacheMove.REPLACE_EXISTING, CacheMove.ATOMIC_MOVE);
+    } catch (e) {
+        // 文件系统不支持原子重命名时才降级；其他错误应保留旧缓存并停止。
+        if (!String(e).includes("AtomicMoveNotSupportedException")) throw e;
+        CacheFiles.move(temp, cachePath, CacheMove.REPLACE_EXISTING);
+    }
+}
+function deleteCache() {
+    CacheFiles.deleteIfExists(cachePath);
+    CacheFiles.deleteIfExists(CachePaths.get(cachePath.toString() + ".tmp"));
+    cacheData = null;
+}
+function loadOrScanBarrels() {
+    if (CacheFiles.exists(cachePath)) {
+        cacheData = JSON.parse(String(CacheFiles.readString(cachePath, CacheCharset.UTF_8)));
+        if (cacheData.version !== 1 || !Array.isArray(cacheData.barrels))
+            throw new Error("缓存格式错误；按清缓存键退出或手动删除：" + cachePath);
+    } else {
+        const scanned = scanBarrels(SCAN_RANGE);
+        cacheData = {version:1, barrels:scanned.map(p => ({
+            x:p.getX(), y:p.getY(), z:p.getZ(), status:"pending", attempts:0
+        }))};
+    }
+    cacheIndex = {};
+    for (const row of cacheData.barrels) {
+        if (![row.x,row.y,row.z].every(Number.isInteger) ||
+            !["pending","processing","failed","completed","done"].includes(row.status))
+            throw new Error("缓存记录无效：" + cachePath);
+        const key = row.x + "," + row.y + "," + row.z;
+        if (cacheIndex[key]) throw new Error("缓存含重复坐标：" + key);
+        cacheIndex[key] = row;
+        // 上次中断时正在处理的木桶，交给原有 DONE 逻辑重新判断。
+        if (row.status === "processing") row.status = "pending";
+    }
+    allBarrels = cacheData.barrels.map(r => new BlockPos(r.x,r.y,r.z));
+    pendingBarrels = allBarrels.filter(p =>
+        !["completed","done"].includes(cacheIndex[barrelKey(p)].status));
+    completedBarrels = allBarrels.filter(p =>
+        ["completed","done"].includes(cacheIndex[barrelKey(p)].status));
+    doneBarrels = cacheData.barrels.filter(r => r.status === "done");
+    saveCache();
+    Chat.log("§e缓存：" + cachePath + "；待处理 " + pendingBarrels.length + " 个。");
+}
+function recordBarrel(pos, status) {
+    const row = cacheIndex[barrelKey(pos)];
+    row.status = status;
+    if (status === "processing") row.attempts = (row.attempts || 0) + 1;
+    row.updatedAt = new Date().toISOString();
+    saveCache();
+}
+
 // ==================== 主流程 ====================
 function main() {
     try {
+        if (STOP_KEY === CLEAR_CACHE_KEY) throw new Error("停止键与清缓存键不能相同。");
+        validateWaterConfig();
         configureBaritone();
+        loadOrScanBarrels();
 
-        const loaded = loadBarrelTasksFromFile();
-
-        if (loaded && loaded.length > 0) {
-            barrelTasks = loaded;
-            Chat.log(`§a从缓存文件读取 ${barrelTasks.length} 个木桶任务，跳过扫描。`);
-        } else {
-            Chat.log(`§e正在扫描周围 ${SCAN_RANGE} 区块内的木桶...`);
-
-            allBarrels = scanBarrels(SCAN_RANGE);
-
-            if (allBarrels.length === 0) {
-                Chat.log("§c附近没有找到任何木桶。");
-                return;
-            }
-
-            barrelTasks = createBarrelTasksFromScan(allBarrels);
-            saveBarrelTasks();
-
-            Chat.log(`§a找到 ${barrelTasks.length} 个木桶，已写入缓存，开始处理。`);
+        if (allBarrels.length === 0) {
+            deleteCache();
+            Chat.log("§c附近没有找到任何木桶。");
+            return;
         }
 
-        pendingBarrels = barrelTasks.filter(t => t.state === BARREL_STATE_PENDING);
-        completedBarrels = barrelTasks.filter(t => t.state === BARREL_STATE_COMPLETED);
-        doneBarrels = barrelTasks.filter(t => t.state === BARREL_STATE_DONE);
+        Chat.log(`§a找到 ${allBarrels.length} 个木桶，开始处理。`);
 
+        if (pendingBarrels.length === 0) {
+            deleteCache();
+            Chat.log("§a缓存中木桶已全部完成，缓存已清除。");
+            return;
+        }
+        savePlayerState();
+        if (!prepareStartingBuckets()) throw new Error("启动补桶失败，空桶和水桶合计需至少 10 个。");
+        restorePlayerState();
+
+
+        let index = 0;
         let failCount = 0;
 
         while (pendingBarrels.length > 0) {
@@ -1045,20 +918,19 @@ function main() {
 
             savePlayerState();
 
-            const task = pendingBarrels[0];
-            const bx = task.x, by = task.y, bz = task.z;
+            const barrel = pendingBarrels[0];
+            const bx = barrel.getX(), by = barrel.getY(), bz = barrel.getZ();
 
-            const result = processBarrel(task);
-
+            recordBarrel(barrel, "processing");
+            const result = processBarrel(barrel);
+            recordBarrel(barrel, result === "DONE" ? "done" : result === true ? "completed" : "failed");
             abortIfStopped();
 
             if (result === "DONE") {
-                task.state = BARREL_STATE_DONE;
                 completedBarrels.push(pendingBarrels.shift());
-                doneBarrels.push(task);
+                doneBarrels.push({ x: bx, y: by, z: bz });
                 failCount = 0;
             } else if (result === true) {
-                task.state = BARREL_STATE_COMPLETED;
                 completedBarrels.push(pendingBarrels.shift());
                 failCount = 0;
             } else {
@@ -1067,45 +939,33 @@ function main() {
 
                 if (failCount >= pendingBarrels.length) {
                     Chat.log("§c所有木桶都无法处理，退出。");
-                    saveBarrelTasks();
                     break;
                 }
             }
 
-            saveBarrelTasks();
+            index++;
             Client.waitTick(5);
         }
-
-        const hasPending = barrelTasks.some(t => t.state === BARREL_STATE_PENDING);
-
-        if (!hasPending) {
-            deleteBarrelCache();
-            Chat.log(`§a所有任务完成，共处理 ${barrelTasks.length} 个木桶。`);
-        } else {
-            saveBarrelTasks();
-            Chat.log("§e仍有未完成木桶，缓存已保存。");
+        if (pendingBarrels.length === 0) {
+            deleteCache();
+            Chat.log("§a全部木桶处理完成，缓存已清除。");
         }
-
     } catch (e) {
         if (e && e.message === "STOP_REQUESTED") {
             Chat.log("§c已中断，退出主流程。");
         } else {
             Chat.log("§c主流程异常: " + e);
         }
-
-        saveBarrelTasks();
-
     } finally {
-        stopBaritone();
-
-        if (barrelTasks && barrelTasks.some(t => t.state === BARREL_STATE_PENDING)) {
-            saveBarrelTasks();
-        }
-
-        const finished = barrelTasks.filter(t => t.state !== BARREL_STATE_PENDING).length;
-        const doneCount = barrelTasks.filter(t => t.state === BARREL_STATE_DONE).length;
-
-        Chat.log(`§a流程结束，共处理 ${finished} 个木桶（其中 ${doneCount} 个判定为已完成）。`);
+        try { stopBaritone(); } catch (e) {}
+        try {
+            if (clearCacheRequested) {
+                deleteCache();
+                Chat.log("§e缓存已删除，下次启动将重新扫描。");
+            }
+        } catch (e) { Chat.log("§c删除缓存失败：" + e); }
+        try { JsMacros.off("Key", keyEvent); } catch (e) {}
+        Chat.log(`§a流程结束，共处理 ${completedBarrels.length} 个木桶（其中 ${doneBarrels.length} 个判定为已完成）。`);
     }
 }
 
